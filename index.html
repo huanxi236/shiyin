@@ -1,173 +1,575 @@
 
+
 <!DOCTYPE html>
+
 <html lang="zh-CN">
+
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>食音 ASMR</title>
+
+<meta charset="utf-8">
+
+<meta name="viewport" content="width=device-width,initial-scale=1">
+
+<title>食音 ASMR 2.0</title>
+
 <style>
-body{font:16px system-ui;background:#f4f6f4;color:#173b33;margin:0}
-main{max-width:500px;margin:auto;padding:24px}
-section{background:white;border-radius:18px;padding:20px;margin:16px 0}
-button,a.download{display:block;width:100%;box-sizing:border-box;padding:14px;border:0;border-radius:12px;background:#176b55;color:white;font:inherit;text-align:center;text-decoration:none;margin:12px 0}
-button:disabled{opacity:.4}
-input[type=range],audio{width:100%;accent-color:#176b55}
-small,p{line-height:1.6}
-label{display:block;margin:15px 0}
+
+body{font:16px system-ui;background:#eef4f0;color:#183d32;margin:0}
+
+main{max-width:540px;margin:auto;padding:20px}
+
+section{background:white;border-radius:16px;padding:16px;margin:14px 0}
+
+label{display:block;margin:14px 0}
+
+input[type=range],audio,progress{width:100%;accent-color:#176b55}
+
 output{float:right}
+
+button,a{display:block;background:#176b55;color:white;border:0;border-radius:10px;padding:14px;text-align:center;text-decoration:none;width:100%;box-sizing:border-box;font:inherit;margin:10px 0}
+
+button:disabled{opacity:.4}
+
+small{line-height:1.7}
+
+select{width:100%;padding:12px;border:1px solid #ccd8d0;border-radius:10px;font:inherit;background:white;color:#183d32}
+
+input[type=file]{max-width:100%}
+
 </style>
+
 </head>
+
 <body>
+
 <main>
-<h1>食音 ASMR</h1>
-<p>吃播音频处理 · 餐厅模式</p>
+
+<h1>食音 ASMR 2.0</h1>
+
+<p>餐厅与嘈杂环境 · 本地处理</p>
+
 <section>
-<label>选择视频或音频
-<input id="file" type="file" accept="video/*,audio/*" style="display:block;width:100%;margin-top:12px">
-</label>
-<p id="status">请选择一段10–30秒的视频。</p>
+
+<input id="file" type="file" accept="audio/*,video/*">
+
+<p id="status">请选择视频，最长30分钟。</p>
+
+<progress id="progress" max="100" value="0"></progress>
+
 </section>
-<section id="controls"></section>
+
+<section>
+
+<select id="preset">
+
+<option value="0">餐厅均衡</option>
+
+<option value="1">强降噪</option>
+
+<option value="2">保留酥脆音</option>
+
+</select>
+
+<div id="controls"></div>
+
+</section>
+
 <button id="go" disabled>开始处理</button>
+
 <section>
+
 原始声音
+
 <audio id="orig" controls></audio>
+
 <p>处理后声音</p>
+
 <audio id="out" controls></audio>
-<a id="save" class="download" download="shiyin.wav" style="display:none">保存 WAV 音频</a>
+
+<a id="save" download="shiyin-v2.wav" style="display:none">保存完整 WAV 音频</a>
+
 </section>
-<small>本地处理，不上传文件。当前版本采用频率滤波、噪声门和瞬态增强，并非真正的AI音源分离。</small>
+
+<small>
+
+自适应频谱降噪与滤波，不是AI音源分离。
+
+长视频仍需完整解码，手机内存不足时请先导出M4A音频。
+
+所有文件在本地处理，不上传服务器。
+
+</small>
+
 </main>
+
 <script>
-const $=x=>document.getElementById(x);
-let b,ctx,urls={};
+
+const $=id=>document.getElementById(id);
+
 const defs=[
-['voice','背景人声削弱',65],
-['noise','环境杂音削弱',45],
-['crisp','酥脆音增强',35],
-['chew','咀嚼瞬态增强',30],
-['gate','安静片段降噪',25]
+
+['noise','自适应底噪削弱',65],
+
+['voice','人声频段削弱',45],
+
+['wind','低频风噪削弱',55],
+
+['crisp','酥脆音增强',25],
+
+['chew','咀嚼瞬态增强',20]
+
 ];
-for(const [id,name,val] of defs){
-const l=document.createElement('label');
-l.innerHTML=`${name}<output id="${id}v">${val}%</output><input type="range" id="${id}" min="0" max="100" value="${val}">`;
+
+let b,ctx,ou,ru;
+
+const wait=()=>new Promise(r=>setTimeout(r,0));
+
+for(const [id,name,v] of defs){
+
+let l=document.createElement('label');
+
+l.innerHTML=`${name}<output id="${id}v">${v}%</output><input id="${id}" type="range" min="0" max="100" value="${v}">`;
+
 $('controls').append(l);
-$(id).oninput=()=>$(id+'v').textContent=$(id).value+'%';
+
+$(id).oninput=()=>{
+
+$(id+'v').textContent=$(id).value+'%';
+
+};
+
 }
-function wav(b){
-const c=b.numberOfChannels,n=b.length;
-const a=new ArrayBuffer(44+n*c*2);
-const d=new DataView(a);
-function str(o,s){
-for(let i=0;i<s.length;i++)
-d.setUint8(o+i,s.charCodeAt(i));
-}
-str(0,'RIFF');
-d.setUint32(4,a.byteLength-8,true);
-str(8,'WAVE');
-str(12,'fmt ');
-d.setUint32(16,16,true);
-d.setUint16(20,1,true);
-d.setUint16(22,c,true);
-d.setUint32(24,b.sampleRate,true);
-d.setUint32(28,b.sampleRate*c*2,true);
-d.setUint16(32,c*2,true);
-d.setUint16(34,16,true);
-str(36,'data');
-d.setUint32(40,n*c*2,true);
-const ch=Array.from({length:c},(_,i)=>b.getChannelData(i));
-let o=44;
-for(let i=0;i<n;i++){
-for(let j=0;j<c;j++){
-let x=Math.max(-1,Math.min(1,ch[j][i]));
-d.setInt16(o,x<0?x*32768:x*32767,true);
-o+=2;
-}}
-return new Blob([a],{type:'audio/wav'});
-}
-function url(id,blob){
-if(urls[id])URL.revokeObjectURL(urls[id]);
-return urls[id]=URL.createObjectURL(blob);
-}
+
+$('preset').onchange=()=>{
+
+let a=[
+
+[65,45,55,25,20],
+
+[85,65,75,15,10],
+
+[45,25,45,45,35]
+
+][+$('preset').value];
+
+defs.forEach(([id],i)=>{
+
+$(id).value=a[i];
+
+$(id).oninput();
+
+});
+
+};
+
 $('file').onchange=async()=>{
+
 b=null;
+
 $('go').disabled=true;
-$('save').style.display='none';
-$('out').removeAttribute('src');
-$('orig').removeAttribute('src');
-const f=$('file').files[0];
-if(!f)return;
-$('status').textContent='正在读取视频，请稍候…';
-try{
-if(f.size>100*1024*1024)
-throw Error('文件超过100MB，请先截短');
-ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();
-b=await ctx.decodeAudioData(await f.arrayBuffer());
-if(b.duration>180)
-throw Error('请使用3分钟以内的视频');
-$('orig').src=url('orig',wav(b));
-$('status').textContent='已导入 '+b.duration.toFixed(1)+' 秒，可以开始处理';
-$('go').disabled=false;
-}catch(e){
-b=null;
-$('status').textContent='读取失败：'+e.message+'。请尝试MP3、WAV或较短的MP4。';
-}
-};
-$('go').onclick=async()=>{
-if(!b)return;
-$('go').disabled=true;
+
 $('file').disabled=true;
+
+$('progress').value=0;
+
 $('save').style.display='none';
-$('status').textContent='正在处理音频…';
+
+$('out').removeAttribute('src');
+
+$('orig').removeAttribute('src');
+
+if(ou)URL.revokeObjectURL(ou);
+
+if(ru)URL.revokeObjectURL(ru);
+
+let f=$('file').files[0];
+
 try{
-const s=b.sampleRate;
-const v=id=>+$(id).value/100;
-const oc=new(window.OfflineAudioContext||window.webkitOfflineAudioContext)(b.numberOfChannels,b.length,s);
-const src=oc.createBufferSource();
-src.buffer=b;
-let last=src;
-function filter(type,f,g,q){
-const n=oc.createBiquadFilter();
-n.type=type;
-n.frequency.value=Math.min(f,s*.45);
-n.gain.value=g;
-n.Q.value=q;
-last.connect(n);
-last=n;
-}
-filter('highpass',45+160*v('noise'),0,.707);
-filter('peaking',350,-8*v('voice'),1);
-filter('peaking',1300,-10*v('voice'),.8);
-filter('highshelf',4200,9*v('crisp'),.707);
-last.connect(oc.destination);
-src.start();
-const out=await oc.startRendering();
-for(let c=0;c<out.numberOfChannels;c++){
-const x=out.getChannelData(c);
-let fast=0,slow=0,g=1;
-const af=Math.exp(-1/(s*.004));
-const as=Math.exp(-1/(s*.12));
-const ag=Math.exp(-1/(s*.025));
-const gate=v('gate'),chew=v('chew');
-for(let i=0;i<x.length;i++){
-const a=Math.abs(x[i]);
-fast=af*fast+(1-af)*a;
-slow=as*slow+(1-as)*a;
-g=ag*g+(1-ag)*(slow<.003+gate*.012?1-gate*.85:1);
-x[i]=Math.max(-1,Math.min(1,x[i]*g*(1+chew*Math.min(1.6,Math.max(0,fast/(slow+.001)-1)))));
-}}
-const u=url('out',wav(out));
-$('out').src=u;
-$('save').href=u;
-$('save').style.display='block';
-$('status').textContent='处理完成，请试听并保存音频。';
+
+if(!f)return;
+
+if(f.size>500*1024*1024)
+
+throw Error('视频超过500MB，请先提取M4A音频');
+
+$('status').textContent='正在解码，长视频可能需要等待…';
+
+ctx=ctx||new(window.AudioContext||window.webkitAudioContext)({sampleRate:32000});
+
+b=await ctx.decodeAudioData(await f.arrayBuffer());
+
+if(b.duration>1800)
+
+throw Error('请使用30分钟以内音频');
+
+ou=URL.createObjectURL(f);
+
+$('orig').src=ou;
+
+$('status').textContent=
+
+'已读取 '+Math.floor(b.duration/60)+'分'+Math.floor(b.duration%60)+'秒，可以开始处理';
+
+$('go').disabled=false;
+
 }catch(e){
-$('status').textContent='处理失败：'+e.message;
+
+b=null;
+
+$('status').textContent='读取失败：'+e.message+'；请尝试M4A或WAV';
+
 }finally{
-$('go').disabled=!b;
+
 $('file').disabled=false;
+
 }
+
 };
+
+function fft(r,i,inv){
+
+let n=r.length;
+
+for(let a=1,j=0;a<n;a++){
+
+let bit=n>>1;
+
+for(;j&bit;bit>>=1)j^=bit;
+
+j^=bit;
+
+if(a<j){
+
+[r[a],r[j]]=[r[j],r[a]];
+
+[i[a],i[j]]=[i[j],i[a]];
+
+}
+
+}
+
+for(let m=2;m<=n;m*=2){
+
+let t=(inv?2:-2)*Math.PI/m;
+
+let wr=Math.cos(t),wi=Math.sin(t);
+
+for(let a=0;a<n;a+=m){
+
+let x=1,y=0;
+
+for(let j=a;j<a+m/2;j++){
+
+let k=j+m/2;
+
+let u=r[k]*x-i[k]*y;
+
+let v=r[k]*y+i[k]*x;
+
+r[k]=r[j]-u;
+
+i[k]=i[j]-v;
+
+r[j]+=u;
+
+i[j]+=v;
+
+let z=x*wr-y*wi;
+
+y=x*wi+y*wr;
+
+x=z;
+
+}
+
+}
+
+}
+
+if(inv){
+
+for(let j=0;j<n;j++){
+
+r[j]/=n;
+
+i[j]/=n;
+
+}
+
+}
+
+}
+
+$('go').onclick=async()=>{
+
+if(!b)return;
+
+$('go').disabled=true;
+
+$('file').disabled=true;
+
+$('save').style.display='none';
+
+$('progress').value=0;
+
+$('status').textContent='正在分析环境噪音…';
+
+try{
+
+let s=b.sampleRate;
+
+let n=b.length;
+
+let N=1024,H=512,K=513;
+
+let v=id=>+$(id).value/100;
+
+let noise=v('noise');
+
+let voice=v('voice');
+
+let wind=v('wind');
+
+let crisp=v('crisp');
+
+let chew=v('chew');
+
+let r=new Float64Array(N);
+
+let im=new Float64Array(N);
+
+let w=Float64Array.from(
+
+{length:N},
+
+(_,j)=>Math.sin(Math.PI*(j+.5)/N)
+
+);
+
+let floor=new Float64Array(K);
+
+let smooth=new Float64Array(K);
+
+let gain=new Float64Array(K).fill(1);
+
+let tail=new Float64Array(N);
+
+let channels=Array.from(
+
+{length:b.numberOfChannels},
+
+(_,j)=>b.getChannelData(j)
+
+);
+
+let bytes=new ArrayBuffer(44+2*n);
+
+let d=new DataView(bytes);
+
+function str(o,t){
+
+for(let j=0;j<t.length;j++)
+
+d.setUint8(o+j,t.charCodeAt(j));
+
+}
+
+str(0,'RIFF');
+
+d.setUint32(4,36+2*n,true);
+
+str(8,'WAVE');
+
+str(12,'fmt ');
+
+d.setUint32(16,16,true);
+
+d.setUint16(20,1,true);
+
+d.setUint16(22,1,true);
+
+d.setUint32(24,s,true);
+
+d.setUint32(28,s*2,true);
+
+d.setUint16(32,2,true);
+
+d.setUint16(34,16,true);
+
+str(36,'data');
+
+d.setUint32(40,2*n,true);
+
+let fast=0,slow=0;
+
+let af=Math.exp(-1/(s*.005));
+
+let as=Math.exp(-1/(s*.1));
+
+for(let p=-H,frame=0;p<n;p+=H,frame++){
+
+for(let j=0;j<N;j++){
+
+let x=0,k=p+j;
+
+if(k>=0&&k<n){
+
+for(let c of channels)
+
+x+=c[k]/channels.length;
+
+}
+
+r[j]=x*w[j];
+
+im[j]=0;
+
+}
+
+fft(r,im,false);
+
+for(let k=0;k<K;k++){
+
+let a=Math.hypot(r[k],im[k]);
+
+let f=k*s/N;
+
+smooth[k]=frame===0?
+
+a:.8*smooth[k]+.2*a;
+
+floor[k]=frame===0?
+
+a:Math.min(smooth[k],floor[k]*1.003+.00001);
+
+let g=Math.max(
+
+1-.85*noise,
+
+1-noise*1.5*floor[k]/(a+.00001)
+
+);
+
+let speech=Math.exp(
+
+-.5*Math.pow(Math.log((f+1)/900)/.95,2)
+
+);
+
+g*=1-.65*voice*speech;
+
+g*=f/(f+25+wind*130);
+
+g*=1+crisp*.55*Math.min(
+
+1,Math.max(0,(f-3000)/4000)
+
+);
+
+gain[k]=.55*gain[k]+.45*g;
+
+r[k]*=gain[k];
+
+im[k]*=gain[k];
+
+if(k>0&&k<N/2){
+
+r[N-k]*=gain[k];
+
+im[N-k]*=gain[k];
+
+}
+
+}
+
+fft(r,im,true);
+
+for(let j=0;j<N;j++)
+
+tail[j]+=r[j]*w[j];
+
+for(let j=0;j<H;j++){
+
+let k=p+j;
+
+if(k<0||k>=n)continue;
+
+let x=tail[j];
+
+let a=Math.abs(x);
+
+fast=af*fast+(1-af)*a;
+
+slow=as*slow+(1-as)*a;
+
+x*=1+chew*Math.min(
+
+.8,Math.max(0,fast/(slow+.001)-1)
+
+);
+
+x=Math.max(-1,Math.min(1,x));
+
+d.setInt16(44+2*k,x*32767,true);
+
+}
+
+tail.copyWithin(0,H);
+
+tail.fill(0,H);
+
+if(frame%64===0){
+
+let pc=Math.max(0,Math.round(p/n*100));
+
+$('progress').value=pc;
+
+$('status').textContent=
+
+'正在降噪 '+pc+'% · 请保持页面打开';
+
+await wait();
+
+}
+
+}
+
+if(ru)URL.revokeObjectURL(ru);
+
+ru=URL.createObjectURL(
+
+new Blob([bytes],{type:'audio/wav'})
+
+);
+
+$('out').src=ru;
+
+$('save').href=ru;
+
+$('save').style.display='block';
+
+$('progress').value=100;
+
+$('status').textContent=
+
+'处理完成！可以试听并保存完整音频。';
+
+}catch(e){
+
+$('status').textContent='处理失败：'+e.message;
+
+}finally{
+
+$('go').disabled=!b;
+
+$('file').disabled=false;
+
+}
+
+};
+
 </script>
+
 </body>
+
 </html>
